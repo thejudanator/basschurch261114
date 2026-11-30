@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-A music visualizer: one WebGL visualization driven by one audio file, `bass_church_11_2025.ogg` (the user's own mix), in the repo root. It's a single-purpose piece, not a general player, so there's no need for track selection, playlists, or a plugin system for multiple visualizations.
+A music visualizer: one WebGL visualization driven by one audio file, `basschurch11292026.ogg` (the user's own mix), in the repo root. It's a single-purpose piece, not a general player, so there's no need for track selection, playlists, or a plugin system for multiple visualizations.
 
 ## Running
 
@@ -18,7 +18,11 @@ node server.js        # serves http://localhost:8080 (PORT env var overrides)
 
 ## Architecture (`main.js`)
 
-The visualization is a spinning Fibonacci-sphere point cloud, drawn as `gl.POINTS` with additive blending and no depth test. A background pass draws first: one fullscreen triangle with an indigo gradient, an atmospheric halo that pulses with the bass, a vignette and dithering.
+There are two modes, toggled with **M**: the **plane** (default) and the **globe**. Both share the audio analysis (`sampleSpectrum()`, `updatePop()`), the background pass and the palettes.
+
+**Plane:** a `GRID_X` × `GRID_Z` triangle mesh drawn as a spectrum terrain. Across (x) is frequency, mirrored so bass runs down the middle and treble is at both edges. Depth (z) is time: `pushRows()` writes one lightly time-smoothed spectrum row per tick at `ROW_RATE` into a ring-buffer texture (`PLANE_T` rows, `REPEAT` on T). `uHead` is the fractional row at the front edge, so the terrain scrolls smoothly away from the camera, and the time grid lines ride with the data (`vRow`). The front edge sits one row behind the newest write so linear filtering never reads the unwritten slot. Pop springs push the front few rows up on transients. Normals come from finite differences in the vertex shader. Rows are indexed back to front so premultiplied alpha blending (`ONE, ONE_MINUS_SRC_ALPHA`) composites the faded far edge correctly. The camera drifts by slow sines (`planeCamera()`); the background draws a horizon glow at the projected far edge (`uHorizon`, `uPlane`) in place of the globe halo.
+
+**Globe:** the visualization is a spinning Fibonacci-sphere point cloud, drawn as `gl.POINTS` with additive blending and no depth test. A background pass draws first: one fullscreen triangle with an indigo gradient, an atmospheric halo that pulses with the bass, a vignette and dithering.
 
 The spectrum reaches the globe through a **history texture** (`HIST_W` × `HIST_H`, R8):
 - **Y axis = frequency.** Rows are log-spaced bands from `F_MIN` to `F_MAX`, with bass at the equator and treble at both poles (`abs(latitude)`).
@@ -29,7 +33,7 @@ The spectrum reaches the globe through a **history texture** (`HIST_W` × `HIST_
 
 **Motion:** `R = Rz(roll) · Rx(tilt) · Ry(spin)`, built on the CPU and passed as `uRot`. The spin happens around the globe's own Y axis, so latitude and frequency stay fixed to the globe. Tilt, roll and spin rate drift by slow, out-of-sync sines (`tiltAt`, `rollAt`, `spinRateAt`). Tilt stays well under 90° so a pole never points straight at the camera, which would make the front longitude undefined. The front longitude is `atan2` of R's third row, which is `R^T·(0,0,1)`. The shader's longitude convention, `atan(x, z)` with 0 at +Z, has to match it.
 
-**Color:** point color comes from a 6-stop ramp indexed by intensity (`vHi`, which is 0–1.3 and combines painted history and pop). The ramps live in `PALETTES` and are uploaded as `uRamp[6]`. Keys 1–4 switch palettes live, and a fading label shows the name. To try a new color scheme, add an entry.
+**Color:** point color comes from a 6-stop ramp indexed by intensity (`vHi`, which is 0–1.3 and combines painted history and pop). The ramps live in `PALETTES` and are uploaded as `uRamp[6]`. Keys 1–4 switch palettes live in both modes, and a fading label shows the name. To try a new color scheme, add an entry.
 
 All the tunables are constants at the top of `main.js`. Look parameters (colors, brightness, point size) live in the GLSL strings.
 

@@ -1,4 +1,4 @@
-// disco — a spinning point-cloud globe painted with the spectrum of bass_church_11_2025.ogg.
+// disco — a spinning point-cloud globe painted with the spectrum of basschurch11292026.ogg.
 //
 // How the spectrum maps onto the globe:
 //   latitude  -> frequency (bass at the equator, treble at both poles, log-scaled)
@@ -8,6 +8,11 @@
 //                history slowly decays, so the side coming round from the back is
 //                dimmer and the brush blends it up smoothly (no seam).
 // The spin axis itself wanders (tilt + roll drift), and the spin rate breathes.
+//
+// Plane mode (default; M toggles): a spectrum terrain. x = frequency (bass down the
+// middle, treble at both edges, log-scaled), z = time (newest row at the front edge,
+// scrolling away from the camera), height = level. The same pop springs make the
+// front edge bounce on transients.
 
 // ---------- tunables ----------
 const POINTS = 3600;         // dots on the globe
@@ -37,6 +42,16 @@ const POP_K = 170, POP_C = 8;   // spring stiffness / damping (underdamped -> wo
 const POP_GAIN = 0.5;           // max outward push as a fraction of radius
 const CAM_DIST = 3.2, FOCAL = 2.2;
 
+// plane (terrain) mode
+const PLANE_T = 192;         // rows of time history (ring buffer texture height)
+const ROW_RATE = 30;         // history rows per second -> ~6 s across the plane
+const GRID_X = 241;          // mesh columns (odd, so there's a vertex at x = 0)
+const GRID_Z = PLANE_T - 4;  // mesh rows (a little short of the ring so it never samples unwritten rows)
+const PLANE_HALF_W = 2.6, PLANE_DEPTH = 6.0, PLANE_HEIGHT = 0.85;
+const PLANE_POP = 0.45;      // front-edge spring push, in height units
+const MODES = ['plane', 'globe'];
+let mode = 0;
+
 const canvas = document.getElementById('gl');
 const gl = canvas.getContext('webgl2', { antialias: true, premultipliedAlpha: false });
 if (!gl) document.body.textContent = 'WebGL2 is not available in this browser.';
@@ -50,7 +65,7 @@ void main() { vUv = P[gl_VertexID]; gl_Position = vec4(P[gl_VertexID], 0, 1); }`
 const bgFS = `#version 300 es
 precision highp float;
 in vec2 vUv;
-uniform float uAspect, uRadius, uBass, uTime;
+uniform float uAspect, uRadius, uBass, uTime, uHorizon, uPlane;
 out vec4 o;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 void main() {
@@ -64,6 +79,9 @@ void main() {
   col += vec3(0.20, 0.26, 0.55) * halo * (0.22 + 0.5 * uBass);
   // faint body so the globe reads as a solid behind the dots
   col += vec3(0.03, 0.035, 0.07) * (1.0 - smoothstep(uRadius - 0.01, uRadius, r));
+  // plane mode: glow rising off the horizon
+  float above = vUv.y - uHorizon;
+  col += vec3(0.20, 0.26, 0.55) * uPlane * exp(-max(above, 0.0) * 3.5) * smoothstep(-0.25, 0.0, above) * (0.25 + 0.6 * uBass);
   // vignette + dither against banding
   col *= 1.0 - 0.35 * smoothstep(0.6, 1.8, r);
   col += (hash(gl_FragCoord.xy + uTime) - 0.5) / 255.0;
@@ -135,6 +153,97 @@ void main() {
   o = vec4(col * a, 1.0);   // additive (ONE, ONE)
 }`;
 
+const plVS = `#version 300 es
+in vec2 aGrid;               // x: -1..1 across (|x| = frequency), y: 0 (front, newest) .. 1 (back, oldest)
+uniform sampler2D uHist;     // x = frequency band, y = time row (ring buffer, REPEAT)
+uniform mat4 uVP;
+uniform float uHead;         // fractional row coordinate of the front edge
+uniform float uPop[${POP_BANDS}];
+uniform float uTime;
+out vec3 vWorld;
+out vec3 vN;
+out vec2 vGrid;
+out float vRow;
+out float vHi;
+out float vFade;
+const float T = float(${PLANE_T});
+const float SPAN = float(${GRID_Z - 1});
+float popAt(float f) {
+  float pf = f * float(${POP_BANDS - 1});
+  int pi = int(pf);
+  return mix(uPop[pi], uPop[min(pi + 1, ${POP_BANDS - 1})], fract(pf));
+}
+// returns (hi, push): painted level and live spring push at grid point g
+vec2 level(vec2 g) {
+  float f = clamp(abs(g.x), 0.0, 1.0);
+  float row = uHead - g.y * SPAN;
+  float a = texture(uHist, vec2((f * float(${HIST_H - 1}) + 0.5) / float(${HIST_H}), (row + 0.5) / T)).r;
+  float hi = pow(a, 2.0);
+  float lump = 0.5 + 0.5 * sin(g.x * 9.0 + uTime * 0.7 + 2.0 * sin(g.y * 20.0 - uTime * 0.4));
+  float push = popAt(f) * (0.3 + 0.7 * lump) * exp(-g.y * 9.0);
+  return vec2(hi, push);
+}
+float height(vec2 g) {
+  vec2 l = level(g);
+  float edge = 1.0 - smoothstep(0.82, 1.0, abs(g.x));   // settle the outer edges down
+  return ${PLANE_HEIGHT.toFixed(3)} * (l.x + ${PLANE_POP.toFixed(3)} * l.y) * edge;
+}
+vec3 world(vec2 g) { return vec3(g.x * ${PLANE_HALF_W.toFixed(3)}, height(g), -g.y * ${PLANE_DEPTH.toFixed(3)}); }
+void main() {
+  vec2 l = level(aGrid);
+  vec3 p = world(aGrid);
+  vec2 dx = vec2(1.0 / float(${(GRID_X - 1) / 2}), 0.0), dz = vec2(0.0, 1.0 / SPAN);
+  vec3 tx = world(aGrid + dx) - world(aGrid - dx);
+  vec3 tz = world(aGrid + dz) - world(aGrid - dz);
+  vN = normalize(cross(tz, tx));
+  vWorld = p;
+  vGrid = aGrid;
+  vRow = uHead - aGrid.y * SPAN;
+  vHi = clamp(l.x + 0.9 * l.y, 0.0, 1.4);
+  vFade = (1.0 - smoothstep(0.6, 1.0, aGrid.y)) * (1.0 - smoothstep(0.88, 1.0, abs(aGrid.x)));
+  gl_Position = uVP * vec4(p, 1.0);
+}`;
+
+const plFS = `#version 300 es
+precision highp float;
+in vec3 vWorld;
+in vec3 vN;
+in vec2 vGrid;
+in float vRow;
+in float vHi;
+in float vFade;
+uniform vec3 uRamp[6];
+uniform vec3 uEye;
+out vec4 o;
+vec3 ramp(float x) {
+  x = clamp(x / 1.3, 0.0, 1.0) * 5.0;
+  int i = int(min(x, 4.0));
+  return mix(uRamp[i], uRamp[i + 1], smoothstep(0.0, 1.0, x - float(i)));
+}
+void main() {
+  vec3 n = normalize(vN);
+  if (!gl_FrontFacing) n = -n;
+  vec3 V = normalize(uEye - vWorld);
+  vec3 L = normalize(vec3(-0.3, 0.75, -0.6));          // key light from behind, so ridges get rims
+  float diff = 0.35 + 0.65 * max(dot(n, L), 0.0);
+  float rim = pow(1.0 - max(dot(n, V), 0.0), 3.0);
+  vec3 c = ramp(vHi);
+
+  // grid: lines across frequency, and lines along time that ride with the data
+  vec2 gc = vec2(vGrid.x * 40.0, vRow / 4.0);
+  vec2 fw = fwidth(gc);
+  vec2 ln = 1.0 - smoothstep(vec2(0.0), fw * 1.3, abs(fract(gc - 0.5) - 0.5));
+  ln *= 1.0 - smoothstep(0.25, 0.6, fw);              // drop lines before they alias
+  float line = max(ln.x, ln.y * 0.8);
+
+  vec3 col = c * diff * (0.07 + 0.30 * vHi);           // dark body, lit where it's loud
+  col += c * rim * (0.10 + 0.35 * vHi);
+  col += c * line * (0.22 + 1.1 * vHi);
+  float fog = exp(-0.11 * max(length(uEye - vWorld) - 2.0, 0.0));
+  float a = vFade * fog;
+  o = vec4(col * a, a);                                 // premultiplied (ONE, ONE_MINUS_SRC_ALPHA)
+}`;
+
 function compile(type, src) {
   const s = gl.createShader(type);
   gl.shaderSource(s, src); gl.compileShader(s);
@@ -157,6 +266,7 @@ function program(vs, fs) {
 
 const bg = program(bgVS, bgFS);
 const pts = program(ptVS, ptFS);
+const pl = program(plVS, plFS);
 
 // ---------- geometry: Fibonacci sphere ----------
 const posData = new Float32Array(POINTS * 3);
@@ -183,6 +293,29 @@ attrib('aRand', randData, 1);
 gl.bindVertexArray(null);
 const bgVao = gl.createVertexArray();
 
+// ---------- geometry: plane grid, rows ordered back to front so blending composites right ----------
+const gridData = new Float32Array(GRID_X * GRID_Z * 2);
+for (let z = 0; z < GRID_Z; z++) for (let x = 0; x < GRID_X; x++)
+  gridData.set([x / (GRID_X - 1) * 2 - 1, z / (GRID_Z - 1)], (z * GRID_X + x) * 2);
+const gridIdx = new Uint32Array((GRID_X - 1) * (GRID_Z - 1) * 6);
+{
+  let k = 0;
+  for (let z = GRID_Z - 2; z >= 0; z--) for (let x = 0; x < GRID_X - 1; x++) {
+    const a = z * GRID_X + x, b = a + 1, c = a + GRID_X, d = c + 1;
+    gridIdx.set([a, c, b, b, c, d], k); k += 6;
+  }
+}
+const plVao = gl.createVertexArray();
+gl.bindVertexArray(plVao);
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+gl.bufferData(gl.ARRAY_BUFFER, gridData, gl.STATIC_DRAW);
+const gridLoc = gl.getAttribLocation(pl.p, 'aGrid');
+gl.enableVertexAttribArray(gridLoc);
+gl.vertexAttribPointer(gridLoc, 2, gl.FLOAT, false, 0, 0);
+gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, gridIdx, gl.STATIC_DRAW);
+gl.bindVertexArray(null);
+
 // ---------- spectrum history texture (x = longitude, y = frequency band) ----------
 const tex = gl.createTexture();
 gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -192,6 +325,31 @@ gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+// ---------- plane history texture (x = frequency band, y = time row, ring buffer) ----------
+const plTex = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, plTex);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, HIST_H, PLANE_T, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array(HIST_H * PLANE_T));
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+let rowsWritten = 0, rowAcc = 0;
+const rowSmooth = new Float32Array(HIST_H), rowBytes = new Uint8Array(HIST_H);
+// Push spectrum rows at a fixed rate. The front edge sits one row behind the newest
+// so linear filtering never reaches the next (not yet written) slot.
+function pushRows(dt) {
+  rowAcc += dt * ROW_RATE;
+  gl.bindTexture(gl.TEXTURE_2D, plTex);
+  while (rowAcc >= 1) {
+    rowAcc -= 1;
+    // light smoothing along time so single-row flickers don't become spikes
+    for (let i = 0; i < HIST_H; i++) rowBytes[i] = rowSmooth[i] += (column[i] - rowSmooth[i]) * 0.55;
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, rowsWritten % PLANE_T, HIST_H, 1, gl.RED, gl.UNSIGNED_BYTE, rowBytes);
+    rowsWritten++;
+  }
+  return (rowsWritten - 2 + rowAcc + PLANE_T) % PLANE_T;   // uHead
+}
 
 // ---------- audio ----------
 const audio = document.getElementById('audio');
@@ -281,12 +439,16 @@ addEventListener('keydown', e => {
   if (e.code === 'Space') { e.preventDefault(); toggle(); }
   const n = parseInt(e.key, 10);
   if (n >= 1 && n <= PALETTES.length) setPalette(n - 1);
+  if (e.code === 'KeyM') { mode = (mode + 1) % MODES.length; showLabel(MODES[mode]); }
 });
 const labelEl = document.getElementById('label');
 let labelTimer;
 function setPalette(i) {
   palette = i;
-  labelEl.textContent = (i + 1) + ' · ' + PALETTES[i].name;
+  showLabel((i + 1) + ' · ' + PALETTES[i].name);
+}
+function showLabel(text) {
+  labelEl.textContent = text;
   labelEl.classList.remove('hidden');
   clearTimeout(labelTimer);
   labelTimer = setTimeout(() => labelEl.classList.add('hidden'), 1400);
@@ -316,6 +478,36 @@ function rotation(spin, tilt, roll) {
   return mul3(Rz, mul3(Rx, Ry));
 }
 const colMajor = m => new Float32Array([m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]]);
+
+// 4x4, column-major (GL layout)
+function mul4(a, b) {
+  const o = new Float32Array(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++)
+    o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+  return o;
+}
+function perspective(fovy, aspect, n, f) {
+  const t = 1 / Math.tan(fovy / 2);
+  return [t / aspect, 0, 0, 0, 0, t, 0, 0, 0, 0, (f + n) / (n - f), -1, 0, 0, 2 * f * n / (n - f), 0];
+}
+function lookAt(e, c) {
+  const norm = v => { const l = Math.hypot(...v); return v.map(x => x / l); };
+  const z = norm([e[0] - c[0], e[1] - c[1], e[2] - c[2]]);
+  const x = norm([z[2], 0, -z[0]]);                     // up = +Y
+  const y = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]];
+  const d = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  return [x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -d(x, e), -d(y, e), -d(z, e), 1];
+}
+// slow drifting camera over the plane
+function planeCamera(t, aspect) {
+  const eye = [0.9 * Math.sin(0.047 * t) + 0.3 * Math.sin(0.13 * t + 1.0),
+               1.55 + 0.3 * Math.sin(0.061 * t + 0.4),
+               1.0 + 0.25 * Math.sin(0.039 * t + 2.0)];
+  const target = [0.25 * Math.sin(0.052 * t + 0.7), -0.1, -2.3];
+  // keep at least ~75 deg horizontal field of view on narrow screens
+  const fovy = Math.max(50 * Math.PI / 180, 2 * Math.atan(Math.tan(37.5 * Math.PI / 180) / aspect));
+  return { eye, vp: mul4(perspective(fovy, aspect, 0.05, 30), lookAt(eye, target)) };
+}
 
 // Blend the live spectrum into the history around the longitude facing the camera.
 function paint(R, dt) {
@@ -358,13 +550,56 @@ function frame(now) {
   updatePop(dt);
   spin += spinRateAt(clock, bass) * dt;
   const R = rotation(spin, tiltAt(clock), rollAt(clock));
+  const head = pushRows(dt);
+  const t = now / 1000;
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  if (MODES[mode] === 'plane') drawPlane(t, aspect, head);
+  else drawGlobe(t, dt, R, aspect, scale, dpr);
+  requestAnimationFrame(frame);
+}
 
+function drawPlane(t, aspect, head) {
+  const cam = planeCamera(clock, aspect);
+  // horizon height on screen for the background glow: project a far point on the plane
+  const v = cam.vp, P = [0, 0, -PLANE_DEPTH * 0.85];
+  const hy = (v[1] * P[0] + v[5] * P[1] + v[9] * P[2] + v[13]) / (v[3] * P[0] + v[7] * P[1] + v[11] * P[2] + v[15]);
+
+  gl.disable(gl.BLEND);
+  gl.disable(gl.DEPTH_TEST);
+  gl.useProgram(bg.p);
+  gl.uniform1f(bg.u.uAspect, aspect);
+  gl.uniform1f(bg.u.uRadius, -10);   // no globe halo
+  gl.uniform1f(bg.u.uBass, bass);
+  gl.uniform1f(bg.u.uTime, t);
+  gl.uniform1f(bg.u.uHorizon, hy);
+  gl.uniform1f(bg.u.uPlane, 1);
+  gl.bindVertexArray(bgVao);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  gl.clear(gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST);
+  gl.depthFunc(gl.LEQUAL);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  gl.useProgram(pl.p);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, plTex);
+  gl.uniform1i(pl.u.uHist, 0);
+  gl.uniformMatrix4fv(pl.u.uVP, false, cam.vp);
+  gl.uniform3fv(pl.u.uEye, cam.eye);
+  gl.uniform1f(pl.u.uHead, head);
+  gl.uniform1f(pl.u.uTime, t);
+  gl.uniform1fv(pl.u['uPop[0]'], popOut);
+  gl.uniform3fv(pl.u['uRamp[0]'], PALETTES[palette].stops.flat());
+  gl.bindVertexArray(plVao);
+  gl.drawElements(gl.TRIANGLES, gridIdx.length, gl.UNSIGNED_INT, 0);
+  gl.disable(gl.DEPTH_TEST);
+}
+
+function drawGlobe(t, dt, R, aspect, scale, dpr) {
   paint(R, dt);
   gl.bindTexture(gl.TEXTURE_2D, tex);
   gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, HIST_W, HIST_H, gl.RED, gl.UNSIGNED_BYTE, histBytes);
-
-  gl.viewport(0, 0, canvas.width, canvas.height);
-  const t = now / 1000;
 
   // background
   gl.disable(gl.BLEND);
@@ -374,6 +609,7 @@ function frame(now) {
   gl.uniform1f(bg.u.uRadius, FOCAL * scale / Math.sqrt(CAM_DIST * CAM_DIST - 1) * (1 + POP_GAIN * 0.5 * Math.max(0, popMean)));
   gl.uniform1f(bg.u.uBass, bass);
   gl.uniform1f(bg.u.uTime, t);
+  gl.uniform1f(bg.u.uPlane, 0);
   gl.bindVertexArray(bgVao);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 
@@ -393,7 +629,5 @@ function frame(now) {
   gl.uniform1f(pts.u.uFocal, FOCAL);
   gl.bindVertexArray(vao);
   gl.drawArrays(gl.POINTS, 0, POINTS);
-
-  requestAnimationFrame(frame);
 }
 if (gl) requestAnimationFrame(frame);
