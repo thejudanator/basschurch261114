@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-A music visualizer: one WebGL visualization driven by one audio file, `bass_church_11_2025.ogg` (the user's own mix), in the repo root. It's a single-purpose piece, not a general player, so there's no need for track selection, playlists, or a plugin system for multiple visualizations.
+A music visualizer: one WebGL visualization driven by one audio file, `basschurch11292026.ogg` (the user's own mix), in the repo root. It's a single-purpose piece, not a general player, so there's no need for track selection, playlists, or a plugin system for multiple visualizations.
 
 ## Running
 

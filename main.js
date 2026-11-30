@@ -1,4 +1,4 @@
-// disco — a spinning point-cloud globe painted with the spectrum of bass_church_11_2025.ogg.
+// disco — a spinning point-cloud globe painted with the spectrum of basschurch11292026.ogg.
 //
 // How the spectrum maps onto the globe:
 //   latitude  -> frequency (bass at the equator, treble at both poles, log-scaled)
