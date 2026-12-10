@@ -355,13 +355,13 @@ function toggle() {
   if (audio.paused) {
     audio.play();
     startEl.classList.add('hidden');
-    btnPlay.textContent = '⏸';
+    btnPlay.innerHTML = ICON_PAUSE;
     if (!hasPlayed) { hasPlayed = true; showTitle(); }
   } else {
     audio.pause();
     startEl.textContent = 'paused';
     startEl.classList.remove('hidden');
-    btnPlay.textContent = '▶';
+    btnPlay.innerHTML = ICON_PLAY;
   }
 }
 startEl.addEventListener('click', toggle);
@@ -387,6 +387,7 @@ function showLabel(text, ms = 1400) {
 function setPalette(i) {
   palette = i;
   showLabel((i + 1) + ' · ' + PALETTES[i].name);
+  updateColorPills();
 }
 
 // ---------- tracks, title & controls ----------
@@ -398,6 +399,10 @@ const nowPlayingEl = document.getElementById('now-playing');
 const btnPlay = document.getElementById('btn-play');
 const showUiEl = document.getElementById('show-ui');
 let titleTimer;
+
+// inline SVG transport icons (no emoji): prev / play / pause / next
+const ICON_PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
+const ICON_PAUSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>';
 
 // Big title: shows for 15 s on track start, then fades. Re-show it any time
 // by clicking the track name in the control bar.
@@ -423,7 +428,7 @@ function setTrack(i) {
   audio.play();
   hasPlayed = true;
   startEl.classList.add('hidden');
-  btnPlay.textContent = '⏸';
+  btnPlay.innerHTML = ICON_PAUSE;
   showTitle();
 }
 
@@ -434,6 +439,11 @@ function setMode(i) {
   startMorph(m.shape);
   showLabel(m.label + ' · ' + PALETTES[m.palette].name);
   document.querySelectorAll('#modes button').forEach((b, j) => b.classList.toggle('active', j === mode));
+  updateColorPills();
+}
+
+function updateColorPills() {
+  document.querySelectorAll('#colors button').forEach((b, j) => b.classList.toggle('active', j === palette));
 }
 
 function setUiHidden(h) {
@@ -445,6 +455,7 @@ btnPlay.addEventListener('click', e => { e.stopPropagation(); toggle(); });
 document.getElementById('btn-prev').addEventListener('click', e => { e.stopPropagation(); setTrack(trackIndex - 1); });
 document.getElementById('btn-next').addEventListener('click', e => { e.stopPropagation(); setTrack(trackIndex + 1); });
 document.querySelectorAll('#modes button').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); setMode(+b.dataset.mode); }));
+document.querySelectorAll('#colors button').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); setPalette(+b.dataset.palette); }));
 document.getElementById('btn-hide-ui').addEventListener('click', e => { e.stopPropagation(); setUiHidden(true); });
 showUiEl.addEventListener('click', e => { e.stopPropagation(); setUiHidden(false); });
 nowPlayingEl.addEventListener('click', e => { e.stopPropagation(); showTitle(); });

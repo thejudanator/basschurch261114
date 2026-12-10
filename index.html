@@ -41,15 +41,16 @@
       margin-top: 2vh; font: 300 clamp(12px, 1.6vw, 18px)/1 system-ui, sans-serif;
       letter-spacing: 0.45em; text-transform: uppercase; color: rgba(220, 225, 255, 0.75);
     }
-    /* control bar */
+    /* control bar: two centered rows so nothing leans to one side */
     #ui {
       position: fixed; left: 50%; bottom: 3vh; transform: translateX(-50%); z-index: 10;
-      display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: center;
-      max-width: 94vw; padding: 10px 14px;
+      display: flex; flex-direction: column; align-items: center; gap: 10px;
+      padding: 14px 18px; max-width: 94vw;
       background: rgba(10, 12, 24, 0.55); border: 1px solid rgba(255, 255, 255, 0.12);
-      border-radius: 999px; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+      border-radius: 20px; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
       transition: opacity 0.6s;
     }
+    .ui-row { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; }
     #ui button {
       background: transparent; border: 1px solid rgba(255, 255, 255, 0.18); color: #dfe4ff;
       border-radius: 999px; padding: 8px 12px; cursor: pointer;
@@ -57,12 +58,23 @@
     }
     #ui button:hover { border-color: rgba(255, 255, 255, 0.45); }
     #ui button.active { background: rgba(232, 121, 249, 0.25); border-color: rgba(232, 121, 249, 0.6); }
+    #ui button.transport {
+      width: 42px; height: 42px; padding: 0; border-radius: 50%;
+      display: flex; align-items: center; justify-content: center;
+    }
+    #ui button.transport svg { width: 18px; height: 18px; display: block; fill: currentColor; }
     #now-playing {
       max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
       color: rgba(220, 225, 255, 0.9); font: 500 13px/1 system-ui, sans-serif;
       letter-spacing: 0.12em; cursor: pointer;
     }
     #ui .sep { width: 1px; height: 20px; background: rgba(255, 255, 255, 0.15); }
+    #btn-hide-ui {
+      position: fixed; top: 16px; right: 16px; z-index: 11;
+      background: rgba(10, 12, 24, 0.55); border: 1px solid rgba(255, 255, 255, 0.18);
+      color: rgba(223, 228, 255, 0.8); border-radius: 999px; padding: 8px 12px; cursor: pointer;
+      font: 500 12px/1 system-ui, sans-serif; letter-spacing: 0.08em; opacity: 0.6; transition: opacity 0.6s;
+    }
     #show-ui {
       position: fixed; right: 16px; bottom: 16px; z-index: 11;
       background: rgba(10, 12, 24, 0.55); border: 1px solid rgba(255, 255, 255, 0.18);
@@ -70,7 +82,7 @@
       font: 500 12px/1 system-ui, sans-serif; letter-spacing: 0.08em; opacity: 0.6; transition: opacity 0.6s;
     }
     #show-ui.hidden { opacity: 0; pointer-events: none; }
-    body.ui-hidden #ui, body.ui-hidden #track-title, body.ui-hidden #label, body.ui-hidden #start {
+    body.ui-hidden #ui, body.ui-hidden #track-title, body.ui-hidden #label, body.ui-hidden #start, body.ui-hidden #btn-hide-ui {
       opacity: 0; pointer-events: none;
     }
   </style>
@@ -86,20 +98,29 @@
     </div>
   </div>
   <div id="ui">
-    <button id="btn-prev" title="previous track">⏮</button>
-    <button id="btn-play" title="play / pause">▶</button>
-    <button id="btn-next" title="next track">⏭</button>
-    <span id="now-playing" title="show the big title again">Bass Church</span>
-    <span class="sep"></span>
-    <span id="modes">
-      <button data-mode="0" class="active">Globe</button>
-      <button data-mode="1">Ring</button>
-      <button data-mode="2">Wave</button>
-      <button data-mode="3">Bloom</button>
-    </span>
-    <span class="sep"></span>
-    <button id="btn-hide-ui" title="hide the interface">hide ui</button>
+    <div class="ui-row">
+      <button id="btn-prev" class="transport" title="previous track"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6h2v12H6zM20 6v12L9.5 12z"/></svg></button>
+      <button id="btn-play" class="transport" title="play / pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg></button>
+      <button id="btn-next" class="transport" title="next track"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 6h2v12h-2zM4 6v12l10.5-6z"/></svg></button>
+      <span id="now-playing" title="show the big title again">Bass Church</span>
+    </div>
+    <div class="ui-row">
+      <span id="modes">
+        <button data-mode="0" class="active">Globe</button>
+        <button data-mode="1">Ring</button>
+        <button data-mode="2">Wave</button>
+        <button data-mode="3">Bloom</button>
+      </span>
+      <span class="sep"></span>
+      <span id="colors">
+        <button data-palette="0" class="active">Ember</button>
+        <button data-palette="1">Blackbody</button>
+        <button data-palette="2">Sunset</button>
+        <button data-palette="3">Original</button>
+      </span>
+    </div>
   </div>
+  <button id="btn-hide-ui" title="hide the interface">hide ui</button>
   <button id="show-ui" class="hidden" title="show the interface">show ui</button>
   <audio id="audio" src="bass_church_11_2025.ogg" preload="auto" loop></audio>
   <script src="main.js"></script>

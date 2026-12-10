@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-A music visualizer: one WebGL visualization driven by the audio files in the repo root: `bass_church_11_2025.ogg` (the user's own mix) and `disco.mp3`. Prev/next in the control bar cycles the two tracks; the current track's title shows big for 15 seconds on track start, then fades. Modes (Globe / Ring / Wave / Bloom) reshape the point cloud and change its color and motion, and the control bar can be hidden (hide ui button, H key, or tap the canvas while hidden to bring it back). There's still no playlist or plugin system for multiple visualizations.
+A music visualizer: one WebGL visualization driven by the audio files in the repo root: `bass_church_11_2025.ogg` (the user's own mix) and `disco.mp3`. Prev/next in the control bar cycles the two tracks; the current track's title shows big for 15 seconds on track start, then fades. Modes (Globe / Ring / Wave / Bloom) reshape the point cloud and change its shape, color and motion, and the control bar can be hidden (hide ui button, H key, or tap the canvas while hidden to bring it back). The bar is two centered rows: transport (previous / play / pause / next, inline SVG icons) on top, mode and color picks below. Colors are the original four palettes (Ember / Blackbody / Sunset / Original) and can be picked independently of the mode; switching modes resets to that mode's default color. There's still no playlist or plugin system for multiple visualizations.
 
 ## Running
 
@@ -29,11 +29,11 @@ The spectrum reaches the globe through a **history texture** (`HIST_W` × `HIST_
 
 **Motion:** `R = Rz(roll) · Rx(tilt) · Ry(spin)`, built on the CPU and passed as `uRot`. The spin happens around the globe's own Y axis, so latitude and frequency stay fixed to the globe. Tilt, roll and spin rate drift by slow, out-of-sync sines (`tiltAt`, `rollAt`, `spinRateAt`). Tilt stays well under 90° so a pole never points straight at the camera, which would make the front longitude undefined. The front longitude is `atan2` of R's third row, which is `R^T·(0,0,1)`. The shader's longitude convention, `atan(x, z)` with 0 at +Z, has to match it.
 
-**Color:** point color comes from a 6-stop ramp indexed by intensity (`vHi`, which is 0–1.3 and combines painted history and pop). The ramps live in `PALETTES` and are uploaded as `uRamp[6]`. Keys 1–4 switch palettes live, and a fading label shows the name. To try a new color scheme, add an entry.
+**Color:** point color comes from a 6-stop ramp indexed by intensity (`vHi`, which is 0–1.3 and combines painted history and pop). The ramps live in `PALETTES` and are uploaded as `uRamp[6]`. Keys 1–4 switch palettes live, as do the color pills in the control bar, and a fading label shows the name. To try a new color scheme, add an entry.
 
 **Tracks & title:** `TRACKS` lists the audio files with display titles. `setTrack()` swaps `audio.src` (the analyser graph follows the same element, so the spectrum keeps working), shows the big title for 15 s, and updates the bar label. The title's scale and glow are driven per frame from `bass` through the `--beat` / `--glow` CSS vars on `#track-title-inner`.
 
-**Modes:** `MODES` carries palette, spin, tilt, pop gain, bass breath, frequency source and shape per mode. `setMode()` morphs `posData` toward the new shape's positions over ~1 s (`startMorph`, re-uploading the position buffer while morphing), sets the palette, and flashes the mode name. Frequency comes from latitude for sphere/shell shapes and from radius for ring/disc (`uFreqSrc` in the vertex shader).
+**Modes:** `MODES` carries palette, spin, tilt, pop gain, bass breath, frequency source and shape per mode. `setMode()` morphs `posData` toward the new shape's positions over ~1 s (`startMorph`, re-uploading the position buffer while morphing), sets the palette, and flashes the mode name. Frequency comes from latitude for sphere/shell shapes and from radius for ring/disc (`uFreqSrc` in the vertex shader). The color pills call `setPalette()` directly, so the palette can be overridden without leaving the mode; `setMode()` resets to the mode's default color and updates both pill groups.
 
 All the tunables are constants at the top of `main.js`. Look parameters (colors, brightness, point size) live in the GLSL strings.
 
