@@ -1,4 +1,4 @@
-// disco — a spinning point-cloud globe painted with the spectrum of bass_church_11_2025.ogg.
+// disco — a spinning point-cloud globe painted with the spectrum of the current track.
 //
 // How the spectrum maps onto the globe:
 //   latitude  -> frequency (bass at the equator, treble at both poles, log-scaled)
@@ -8,6 +8,11 @@
 //                history slowly decays, so the side coming round from the back is
 //                dimmer and the brush blends it up smoothly (no seam).
 // The spin axis itself wanders (tilt + roll drift), and the spin rate breathes.
+//
+// Modes (Globe / Ring / Wave / Bloom) reshape the point cloud, switch the color
+// ramp, and change the motion. Each mode carries its own spin, tilt, pop gain,
+// bass "breath", frequency source (latitude or radius) and shape; switching
+// morphs the points from the old shape to the new one over about a second.
 
 // ---------- tunables ----------
 const POINTS = 3600;         // dots on the globe
@@ -30,6 +35,28 @@ const PALETTES = [
     [0.30, 0.36, 0.62], [0.47, 0.51, 0.68], [0.65, 0.65, 0.71], [0.83, 0.79, 0.76], [1.00, 0.93, 0.80], [1.00, 0.93, 0.80]] },
 ];
 let palette = 0;
+
+// ---------- tracks ----------
+// Display titles are derived from the file names; edit the title/sub here
+// and the big title, the bar label and the page title all follow.
+const TRACKS = [
+  { file: 'bass_church_11_2025.ogg', title: 'Bass Church', sub: 'November 2025 · the mix' },
+  { file: 'disco.mp3', title: 'Disco', sub: 'the flip side' },
+];
+let trackIndex = 0;
+
+// ---------- modes ----------
+// shape: point-cloud layout. freqSrc: 0 = frequency from latitude (sphere /
+// shell), 1 = frequency from radius (ring / disc). spin/tilt/pop/breath
+// scale the motion; pop multiplies POP_GAIN, breath is extra radius driven
+// straight by the bass level.
+const MODES = [
+  { name: 'globe', label: 'Globe', palette: 0, spin: 1.0, tilt: 1.0, pop: 1.0, breath: 0.0, freqSrc: 0, shape: 'sphere' },
+  { name: 'ring',  label: 'Ring',  palette: 1, spin: 2.2, tilt: 0.35, pop: 0.7, breath: 0.15, freqSrc: 1, shape: 'ring' },
+  { name: 'wave',  label: 'Wave',  palette: 2, spin: 0.45, tilt: 0.15, pop: 1.4, breath: 0.30, freqSrc: 1, shape: 'disc' },
+  { name: 'bloom', label: 'Bloom', palette: 3, spin: 0.7, tilt: 0.8, pop: 1.8, breath: 0.6, freqSrc: 0, shape: 'shell' },
+];
+let mode = 0;
 
 // "pop": a live, springy per-band displacement that deforms the globe on transients
 const POP_BANDS = 64;
@@ -77,6 +104,7 @@ uniform sampler2D uSpec;
 uniform mat3 uRot;           // model -> view
 uniform float uPop[${POP_BANDS}];
 uniform float uAspect, uScale, uDpr, uTime, uCamDist, uFocal;
+uniform float uFreqSrc, uPopGain, uBreath, uBass;
 out float vHi;
 out float vFace;
 out float vSize;
@@ -84,7 +112,8 @@ void main() {
   float lon = atan(aPos.x, aPos.z);
   float lat = asin(clamp(aPos.y, -1.0, 1.0));
   float u = fract(lon / 6.2831853);
-  float f = abs(lat) / 1.5707963;
+  // frequency source: latitude for sphere/shell shapes, radius for ring/disc
+  float f = uFreqSrc < 0.5 ? abs(lat) / 1.5707963 : clamp(length(aPos.xz), 0.0, 1.0);
   float amp = texture(uSpec, vec2(u, f)).r;
 
   float hi = pow(amp, 1.7);
@@ -98,7 +127,7 @@ void main() {
   lump = 0.25 + 0.75 * lump;
   float push = pop * lump * (0.8 + 0.4 * aRand);
 
-  vec3 p = uRot * (aPos * (1.0 + 0.10 * hi + ${POP_GAIN.toFixed(3)} * push));
+  vec3 p = uRot * (aPos * (1.0 + 0.10 * hi + uPopGain * push + uBreath * uBass));
 
   float w = uCamDist - p.z;
   gl_Position = vec4(p.x * uFocal * uScale / uAspect, p.y * uFocal * uScale, 0.0, w);
@@ -158,30 +187,76 @@ function program(vs, fs) {
 const bg = program(bgVS, bgFS);
 const pts = program(ptVS, ptFS);
 
-// ---------- geometry: Fibonacci sphere ----------
+// ---------- geometry: shapes ----------
+// posData is live: mode switches morph it toward the target shape, and the
+// position buffer is re-uploaded while a morph is running.
 const posData = new Float32Array(POINTS * 3);
 const randData = new Float32Array(POINTS);
 const golden = Math.PI * (3 - Math.sqrt(5));
-for (let i = 0; i < POINTS; i++) {
-  const y = 1 - (i + 0.5) / POINTS * 2;
-  const r = Math.sqrt(1 - y * y);
-  const t = golden * i;
-  posData.set([Math.cos(t) * r, y, Math.sin(t) * r], i * 3);
-  randData[i] = Math.random();
+for (let i = 0; i < POINTS; i++) randData[i] = Math.random();
+
+function shapeSphere(out) {
+  for (let i = 0; i < POINTS; i++) {
+    const y = 1 - (i + 0.5) / POINTS * 2;
+    const r = Math.sqrt(1 - y * y);
+    const t = golden * i;
+    out.set([Math.cos(t) * r, y, Math.sin(t) * r], i * 3);
+  }
 }
+function shapeRing(out) { // fat torus: ring radius 0.55, tube 0.45
+  for (let i = 0; i < POINTS; i++) {
+    const a = golden * i;
+    const b = randData[i] * Math.PI * 2;
+    const rr = 0.55 + 0.45 * Math.cos(b);
+    out.set([Math.cos(a) * rr, Math.sin(b) * 0.45 * 0.55, Math.sin(a) * rr], i * 3);
+  }
+}
+function shapeDisc(out) { // flat disc, even area density, centre = bass
+  for (let i = 0; i < POINTS; i++) {
+    const a = golden * i;
+    const r = Math.sqrt(randData[i]);
+    out.set([Math.cos(a) * r, (randData[(i + 7) % POINTS] - 0.5) * 0.04, Math.sin(a) * r], i * 3);
+  }
+}
+function shapeShell(out) { // puffy shell: sphere with per-point radius 0.82..1.15
+  for (let i = 0; i < POINTS; i++) {
+    const y = 1 - (i + 0.5) / POINTS * 2;
+    const r = Math.sqrt(1 - y * y);
+    const t = golden * i;
+    const s = 0.82 + 0.33 * randData[i];
+    out.set([Math.cos(t) * r * s, y * s, Math.sin(t) * r * s], i * 3);
+  }
+}
+const SHAPES = { sphere: shapeSphere, ring: shapeRing, disc: shapeDisc, shell: shapeShell };
+shapeSphere(posData);
+
 const vao = gl.createVertexArray();
 gl.bindVertexArray(vao);
-function attrib(name, data, size) {
+function attrib(name, data, size, usage) {
   const loc = gl.getAttribLocation(pts.p, name);
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-  gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, data, usage || gl.STATIC_DRAW);
   gl.enableVertexAttribArray(loc);
   gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
+  return buf;
 }
-attrib('aPos', posData, 3);
+const posBuf = attrib('aPos', posData, 3, gl.DYNAMIC_DRAW);
 attrib('aRand', randData, 1);
 gl.bindVertexArray(null);
 const bgVao = gl.createVertexArray();
+
+// morph state: posTarget holds the next shape, posData eases toward it
+let posTarget = null, morphing = false;
+function uploadPos() {
+  gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, posData, gl.DYNAMIC_DRAW);
+}
+function startMorph(shape) {
+  posTarget = new Float32Array(POINTS * 3);
+  SHAPES[shape](posTarget);
+  morphing = true;
+}
 
 // ---------- spectrum history texture (x = longitude, y = frequency band) ----------
 const tex = gl.createTexture();
@@ -269,36 +344,119 @@ function sampleSpectrum() {
   bass += ((s / 12 / 255) - bass) * 0.25;
 }
 
-function toggle() {
+function ensureAudio() {
   if (!actx) initAudio();
   if (actx.state === 'suspended') actx.resume();
-  if (audio.paused) { audio.play(); startEl.classList.add('hidden'); }
-  else { audio.pause(); startEl.textContent = 'paused'; startEl.classList.remove('hidden'); }
+}
+
+let hasPlayed = false;
+function toggle() {
+  ensureAudio();
+  if (audio.paused) {
+    audio.play();
+    startEl.classList.add('hidden');
+    btnPlay.textContent = '⏸';
+    if (!hasPlayed) { hasPlayed = true; showTitle(); }
+  } else {
+    audio.pause();
+    startEl.textContent = 'paused';
+    startEl.classList.remove('hidden');
+    btnPlay.textContent = '▶';
+  }
 }
 startEl.addEventListener('click', toggle);
-canvas.addEventListener('click', toggle);
+canvas.addEventListener('click', () => {
+  // with the UI hidden, the first tap brings it back instead of pausing
+  if (document.body.classList.contains('ui-hidden')) { setUiHidden(false); return; }
+  toggle();
+});
 addEventListener('keydown', e => {
   if (e.code === 'Space') { e.preventDefault(); toggle(); }
   const n = parseInt(e.key, 10);
   if (n >= 1 && n <= PALETTES.length) setPalette(n - 1);
+  if (e.key === 'h' || e.key === 'H') setUiHidden(!document.body.classList.contains('ui-hidden'));
 });
 const labelEl = document.getElementById('label');
 let labelTimer;
-function setPalette(i) {
-  palette = i;
-  labelEl.textContent = (i + 1) + ' · ' + PALETTES[i].name;
+function showLabel(text, ms = 1400) {
+  labelEl.textContent = text;
   labelEl.classList.remove('hidden');
   clearTimeout(labelTimer);
-  labelTimer = setTimeout(() => labelEl.classList.add('hidden'), 1400);
+  labelTimer = setTimeout(() => labelEl.classList.add('hidden'), ms);
 }
+function setPalette(i) {
+  palette = i;
+  showLabel((i + 1) + ' · ' + PALETTES[i].name);
+}
+
+// ---------- tracks, title & controls ----------
+const titleEl = document.getElementById('track-title');
+const titleInner = document.getElementById('track-title-inner');
+const titleMain = document.getElementById('track-title-main');
+const titleSub = document.getElementById('track-title-sub');
+const nowPlayingEl = document.getElementById('now-playing');
+const btnPlay = document.getElementById('btn-play');
+const showUiEl = document.getElementById('show-ui');
+let titleTimer;
+
+// Big title: shows for 15 s on track start, then fades. Re-show it any time
+// by clicking the track name in the control bar.
+function showTitle() {
+  const t = TRACKS[trackIndex];
+  titleMain.textContent = t.title;
+  titleSub.textContent = t.sub;
+  nowPlayingEl.textContent = t.title;
+  document.title = t.title + ' · disco';
+  titleEl.classList.remove('hidden');
+  titleEl.classList.remove('pop');
+  void titleEl.offsetWidth; // restart the pop-in animation
+  titleEl.classList.add('pop');
+  clearTimeout(titleTimer);
+  titleTimer = setTimeout(() => titleEl.classList.add('hidden'), 15000);
+}
+
+function setTrack(i) {
+  trackIndex = ((i % TRACKS.length) + TRACKS.length) % TRACKS.length;
+  ensureAudio();
+  audio.src = TRACKS[trackIndex].file;
+  audio.load();
+  audio.play();
+  hasPlayed = true;
+  startEl.classList.add('hidden');
+  btnPlay.textContent = '⏸';
+  showTitle();
+}
+
+function setMode(i) {
+  mode = ((i % MODES.length) + MODES.length) % MODES.length;
+  const m = MODES[mode];
+  palette = m.palette;
+  startMorph(m.shape);
+  showLabel(m.label + ' · ' + PALETTES[m.palette].name);
+  document.querySelectorAll('#modes button').forEach((b, j) => b.classList.toggle('active', j === mode));
+}
+
+function setUiHidden(h) {
+  document.body.classList.toggle('ui-hidden', h);
+  showUiEl.classList.toggle('hidden', !h);
+}
+
+btnPlay.addEventListener('click', e => { e.stopPropagation(); toggle(); });
+document.getElementById('btn-prev').addEventListener('click', e => { e.stopPropagation(); setTrack(trackIndex - 1); });
+document.getElementById('btn-next').addEventListener('click', e => { e.stopPropagation(); setTrack(trackIndex + 1); });
+document.querySelectorAll('#modes button').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); setMode(+b.dataset.mode); }));
+document.getElementById('btn-hide-ui').addEventListener('click', e => { e.stopPropagation(); setUiHidden(true); });
+showUiEl.addEventListener('click', e => { e.stopPropagation(); setUiHidden(false); });
+nowPlayingEl.addEventListener('click', e => { e.stopPropagation(); showTitle(); });
 
 // ---------- motion ----------
 // R = Rz(roll) * Rx(tilt) * Ry(spin): spin about the globe's own axis, and that axis
 // drifts by slow, incommensurate sines so the motion never quite repeats.
 // Tilt stays well under 90 deg so a pole never faces the camera head-on.
-const tiltAt = t => 0.35 + 0.45 * Math.sin(0.043 * t) + 0.12 * Math.sin(0.11 * t + 2.0);
-const rollAt = t => 0.55 * Math.sin(0.031 * t + 1.0) + 0.20 * Math.sin(0.083 * t);
-const spinRateAt = (t, energy) => SPIN * (1 + 0.45 * Math.sin(0.05 * t + 0.5)) + 0.06 * energy;
+// Mode multipliers scale the spin and tilt.
+const tiltAt = t => (0.35 + 0.45 * Math.sin(0.043 * t) + 0.12 * Math.sin(0.11 * t + 2.0)) * MODES[mode].tilt;
+const rollAt = t => (0.55 * Math.sin(0.031 * t + 1.0) + 0.20 * Math.sin(0.083 * t)) * MODES[mode].tilt;
+const spinRateAt = (t, energy) => SPIN * MODES[mode].spin * (1 + 0.45 * Math.sin(0.05 * t + 0.5)) + 0.06 * energy;
 
 function mul3(a, b) { // row-major 3x3
   const o = new Array(9);
@@ -356,8 +514,25 @@ function frame(now) {
   clock += dt;
   sampleSpectrum();
   updatePop(dt);
+  // the big title breathes with the bass while it is on screen
+  titleInner.style.setProperty('--beat', (1 + 0.10 * bass).toFixed(3));
+  titleInner.style.setProperty('--glow', (0.4 + 0.8 * bass).toFixed(3));
   spin += spinRateAt(clock, bass) * dt;
   const R = rotation(spin, tiltAt(clock), rollAt(clock));
+
+  // ease the point cloud toward the target shape while a morph is running
+  if (morphing) {
+    let maxD = 0;
+    const k = 1 - Math.exp(-5 * dt);
+    for (let i = 0; i < posData.length; i++) {
+      const d = (posTarget[i] - posData[i]) * k;
+      posData[i] += d;
+      const ad = d < 0 ? -d : d;
+      if (ad > maxD) maxD = ad;
+    }
+    uploadPos();
+    if (maxD < 0.0004) { posData.set(posTarget); uploadPos(); morphing = false; }
+  }
 
   paint(R, dt);
   gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -371,7 +546,7 @@ function frame(now) {
   gl.useProgram(bg.p);
   gl.uniform1f(bg.u.uAspect, aspect);
   // halo tracks the globe's average swell (lump averages ~0.5)
-  gl.uniform1f(bg.u.uRadius, FOCAL * scale / Math.sqrt(CAM_DIST * CAM_DIST - 1) * (1 + POP_GAIN * 0.5 * Math.max(0, popMean)));
+  gl.uniform1f(bg.u.uRadius, FOCAL * scale / Math.sqrt(CAM_DIST * CAM_DIST - 1) * (1 + POP_GAIN * MODES[mode].pop * 0.5 * Math.max(0, popMean)));
   gl.uniform1f(bg.u.uBass, bass);
   gl.uniform1f(bg.u.uTime, t);
   gl.bindVertexArray(bgVao);
@@ -391,9 +566,14 @@ function frame(now) {
   gl.uniform1f(pts.u.uTime, t);
   gl.uniform1f(pts.u.uCamDist, CAM_DIST);
   gl.uniform1f(pts.u.uFocal, FOCAL);
+  gl.uniform1f(pts.u.uFreqSrc, MODES[mode].freqSrc);
+  gl.uniform1f(pts.u.uPopGain, POP_GAIN * MODES[mode].pop);
+  gl.uniform1f(pts.u.uBreath, MODES[mode].breath);
+  gl.uniform1f(pts.u.uBass, bass);
   gl.bindVertexArray(vao);
   gl.drawArrays(gl.POINTS, 0, POINTS);
 
   requestAnimationFrame(frame);
 }
+
 if (gl) requestAnimationFrame(frame);

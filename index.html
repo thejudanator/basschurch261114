@@ -13,11 +13,65 @@
       font: 300 14px/1 system-ui, sans-serif; letter-spacing: 0.35em; text-transform: lowercase;
       color: rgba(220, 225, 255, 0.55); transition: opacity 0.8s;
     }
-    #start.hidden, #label.hidden { opacity: 0; pointer-events: none; }
+    #start.hidden, #label.hidden, #track-title.hidden { opacity: 0; pointer-events: none; }
     #label {
       position: fixed; top: 4vh; left: 0; right: 0; text-align: center; pointer-events: none;
       font: 300 12px/1 system-ui, sans-serif; letter-spacing: 0.35em; text-transform: lowercase;
       color: rgba(220, 225, 255, 0.6); transition: opacity 0.6s;
+    }
+    /* big track title: shows for 15 s on track start, then fades */
+    #track-title {
+      position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+      pointer-events: none; z-index: 5; transition: opacity 1.2s ease; text-align: center;
+    }
+    #track-title-inner { transform: scale(var(--beat, 1)); will-change: transform; }
+    #track-title.pop { animation: title-pop 0.7s cubic-bezier(0.2, 1.6, 0.4, 1); }
+    @keyframes title-pop { from { transform: scale(0.82); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+    #track-title-main {
+      font: 800 clamp(56px, 11vw, 140px)/0.95 system-ui, sans-serif;
+      letter-spacing: 0.06em; text-transform: uppercase;
+      background: linear-gradient(100deg, #7c8cff, #e879f9, #fbbf24, #fda4af, #7c8cff);
+      background-size: 250% 100%;
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+      animation: shimmer 5s linear infinite;
+      filter: drop-shadow(0 0 calc(18px * var(--glow, 0.6)) rgba(232, 121, 249, 0.55)) drop-shadow(0 4px 30px rgba(0, 0, 0, 0.6));
+    }
+    @keyframes shimmer { to { background-position: 250% 0; } }
+    #track-title-sub {
+      margin-top: 2vh; font: 300 clamp(12px, 1.6vw, 18px)/1 system-ui, sans-serif;
+      letter-spacing: 0.45em; text-transform: uppercase; color: rgba(220, 225, 255, 0.75);
+    }
+    /* control bar */
+    #ui {
+      position: fixed; left: 50%; bottom: 3vh; transform: translateX(-50%); z-index: 10;
+      display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: center;
+      max-width: 94vw; padding: 10px 14px;
+      background: rgba(10, 12, 24, 0.55); border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 999px; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+      transition: opacity 0.6s;
+    }
+    #ui button {
+      background: transparent; border: 1px solid rgba(255, 255, 255, 0.18); color: #dfe4ff;
+      border-radius: 999px; padding: 8px 12px; cursor: pointer;
+      font: 500 13px/1 system-ui, sans-serif; letter-spacing: 0.05em;
+    }
+    #ui button:hover { border-color: rgba(255, 255, 255, 0.45); }
+    #ui button.active { background: rgba(232, 121, 249, 0.25); border-color: rgba(232, 121, 249, 0.6); }
+    #now-playing {
+      max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      color: rgba(220, 225, 255, 0.9); font: 500 13px/1 system-ui, sans-serif;
+      letter-spacing: 0.12em; cursor: pointer;
+    }
+    #ui .sep { width: 1px; height: 20px; background: rgba(255, 255, 255, 0.15); }
+    #show-ui {
+      position: fixed; right: 16px; bottom: 16px; z-index: 11;
+      background: rgba(10, 12, 24, 0.55); border: 1px solid rgba(255, 255, 255, 0.18);
+      color: rgba(223, 228, 255, 0.8); border-radius: 999px; padding: 8px 12px; cursor: pointer;
+      font: 500 12px/1 system-ui, sans-serif; letter-spacing: 0.08em; opacity: 0.6; transition: opacity 0.6s;
+    }
+    #show-ui.hidden { opacity: 0; pointer-events: none; }
+    body.ui-hidden #ui, body.ui-hidden #track-title, body.ui-hidden #label, body.ui-hidden #start {
+      opacity: 0; pointer-events: none;
     }
   </style>
 </head>
@@ -25,6 +79,28 @@
   <canvas id="gl"></canvas>
   <div id="start">click to play</div>
   <div id="label" class="hidden"></div>
+  <div id="track-title" class="hidden">
+    <div id="track-title-inner">
+      <div id="track-title-main">Bass Church</div>
+      <div id="track-title-sub">November 2025 · the mix</div>
+    </div>
+  </div>
+  <div id="ui">
+    <button id="btn-prev" title="previous track">⏮</button>
+    <button id="btn-play" title="play / pause">▶</button>
+    <button id="btn-next" title="next track">⏭</button>
+    <span id="now-playing" title="show the big title again">Bass Church</span>
+    <span class="sep"></span>
+    <span id="modes">
+      <button data-mode="0" class="active">Globe</button>
+      <button data-mode="1">Ring</button>
+      <button data-mode="2">Wave</button>
+      <button data-mode="3">Bloom</button>
+    </span>
+    <span class="sep"></span>
+    <button id="btn-hide-ui" title="hide the interface">hide ui</button>
+  </div>
+  <button id="show-ui" class="hidden" title="show the interface">show ui</button>
   <audio id="audio" src="bass_church_11_2025.ogg" preload="auto" loop></audio>
   <script src="main.js"></script>
 </body>

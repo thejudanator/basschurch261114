@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-A music visualizer: one WebGL visualization driven by one audio file, `bass_church_11_2025.ogg` (the user's own mix), in the repo root. It's a single-purpose piece, not a general player, so there's no need for track selection, playlists, or a plugin system for multiple visualizations.
+A music visualizer: one WebGL visualization driven by the audio files in the repo root: `bass_church_11_2025.ogg` (the user's own mix) and `disco.mp3`. Prev/next in the control bar cycles the two tracks; the current track's title shows big for 15 seconds on track start, then fades. Modes (Globe / Ring / Wave / Bloom) reshape the point cloud and change its color and motion, and the control bar can be hidden (hide ui button, H key, or tap the canvas while hidden to bring it back). There's still no playlist or plugin system for multiple visualizations.
 
 ## Running
 
@@ -31,9 +31,14 @@ The spectrum reaches the globe through a **history texture** (`HIST_W` × `HIST_
 
 **Color:** point color comes from a 6-stop ramp indexed by intensity (`vHi`, which is 0–1.3 and combines painted history and pop). The ramps live in `PALETTES` and are uploaded as `uRamp[6]`. Keys 1–4 switch palettes live, and a fading label shows the name. To try a new color scheme, add an entry.
 
+**Tracks & title:** `TRACKS` lists the audio files with display titles. `setTrack()` swaps `audio.src` (the analyser graph follows the same element, so the spectrum keeps working), shows the big title for 15 s, and updates the bar label. The title's scale and glow are driven per frame from `bass` through the `--beat` / `--glow` CSS vars on `#track-title-inner`.
+
+**Modes:** `MODES` carries palette, spin, tilt, pop gain, bass breath, frequency source and shape per mode. `setMode()` morphs `posData` toward the new shape's positions over ~1 s (`startMorph`, re-uploading the position buffer while morphing), sets the palette, and flashes the mode name. Frequency comes from latitude for sphere/shell shapes and from radius for ring/disc (`uFreqSrc` in the vertex shader).
+
 All the tunables are constants at the top of `main.js`. Look parameters (colors, brightness, point size) live in the GLSL strings.
 
 ## Gotchas
 
 - `frame()` clamps `dt` to 50 ms. When frames are throttled (for example, a hidden preview pane), the spin runs slower than real time. That's expected and not a bug.
 - Point sprites smaller than about 2.5 px use a flat disc instead of the soft core (`vSize` in the fragment shader). Otherwise the falloff lands between pixel centers and the dots disappear.
+- A mode morph re-uploads the position buffer every frame while it runs; that is the only per-frame buffer upload besides the history texture.
